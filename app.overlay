@@ -4,6 +4,14 @@
  * SPDX-License-Identifier: LicenseRef-Nordic-5-Clause
  */
 
+
+/ {
+    zephyr,user {
+        signal-gpios = <&gpio0 2 GPIO_ACTIVE_HIGH>;        
+    };
+};
+
+
 &nfct {
 	status = "okay";
 };

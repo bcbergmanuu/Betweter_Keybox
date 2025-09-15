@@ -15,6 +15,7 @@
 #include <soc.h>
 #include <assert.h>
 #include <zephyr/spinlock.h>
+#include <zephyr/logging/log.h>
 
 #include <zephyr/settings/settings.h>
 
@@ -27,14 +28,16 @@
 #include <zephyr/bluetooth/services/bas.h>
 #include <bluetooth/services/hids.h>
 #include <zephyr/bluetooth/services/dis.h>
-#include <dk_buttons_and_leds.h>
+
 #include <zephyr/device.h>
 #include <zephyr/drivers/pwm.h>
 
 
 
-#include "app_nfc.h"
+LOG_MODULE_REGISTER(HIDDEVICE, CONFIG_LOG_DEFAULT_LEVEL);
 
+
+#define ZEPHYR_USER_NODE DT_PATH(zephyr_user)
 #define DEVICE_NAME     CONFIG_BT_DEVICE_NAME
 #define DEVICE_NAME_LEN (sizeof(DEVICE_NAME) - 1)
 
@@ -52,17 +55,10 @@
 
 #define ADV_LED_BLINK_INTERVAL  1000
 
-#define ADV_STATUS_LED DK_LED1
-#define CON_STATUS_LED DK_LED2
-#define LED_CAPS_LOCK  DK_LED3
-#define NFC_LED	       DK_LED4
 #define KEY_TEXT_MASK  DK_BTN1_MSK
 #define KEY_SHIFT_MASK DK_BTN2_MSK
 #define KEY_ADV_MASK   DK_BTN4_MSK
 
-/* Key used to accept or reject passkey value */
-#define KEY_PAIRING_ACCEPT DK_BTN1_MSK
-#define KEY_PAIRING_REJECT DK_BTN2_MSK
 
 /* HIDs queue elements. */
 #define HIDS_QUEUE_SIZE 10
@@ -138,8 +134,6 @@ static struct conn_mode {
 	bool in_boot_mode;
 } conn_mode[CONFIG_BT_HIDS_MAX_CLIENT_COUNT];
 
-static const uint8_t shift_key[] = { 225 };
-
 /* Current report status
  */
 static struct keyboard_state {
@@ -166,6 +160,7 @@ K_MSGQ_DEFINE(mitm_queue,
 #define PWM_LED0    DT_ALIAS(pwm_led0)
 static const struct pwm_dt_spec pwm_led0 = PWM_DT_SPEC_GET(PWM_LED0);
 
+static uint32_t pinstate = 0;
 atomic_t fade_enabled = ATOMIC_INIT(1);
 
 void led_fade_thread(void)
@@ -533,35 +528,6 @@ static void auth_cancel(struct bt_conn *conn)
 }
 
 
-#if CONFIG_NFC_OOB_PAIRING
-static void auth_oob_data_request(struct bt_conn *conn,
-				  struct bt_conn_oob_info *info)
-{
-	int err;
-	struct bt_le_oob *oob_local = app_nfc_oob_data_get();
-
-	printk("LESC OOB data requested\n");
-
-	if (info->type != BT_CONN_OOB_LE_SC) {
-		printk("Only LESC pairing supported\n");
-		return;
-	}
-
-	if (info->lesc.oob_config != BT_CONN_OOB_LOCAL_ONLY) {
-		printk("LESC OOB config not supported\n");
-		return;
-	}
-
-	/* Pass only local OOB data. */
-	err = bt_le_oob_set_sc_data(conn, &oob_local->le_sc_data, NULL);
-	if (err) {
-		printk("Error while setting OOB data: %d\n", err);
-	} else {
-		printk("Successfully provided LESC OOB data\n");
-	}
-}
-#endif
-
 
 static void pairing_complete(struct bt_conn *conn, bool bonded)
 {
@@ -599,9 +565,7 @@ static struct bt_conn_auth_cb conn_auth_callbacks = {
 	.passkey_display = auth_passkey_display,
 	.passkey_confirm = auth_passkey_confirm,
 	.cancel = auth_cancel,
-#if CONFIG_NFC_OOB_PAIRING
-	.oob_data_request = auth_oob_data_request,
-#endif
+
 };
 
 static struct bt_conn_auth_info_cb conn_auth_info_callbacks = {
@@ -787,14 +751,6 @@ static void button_text_changed(bool down)
 }
 
 
-static void button_shift_changed(bool down)
-{
-	if (down) {
-		hid_buttons_press(shift_key, 1);
-	} else {
-		hid_buttons_release(shift_key, 1);
-	}
-}
 
 
 static void num_comp_reply(bool accept)
@@ -825,77 +781,74 @@ static void num_comp_reply(bool accept)
 }
 
 
-static void button_changed(uint32_t button_state, uint32_t has_changed)
+static void button_handler(struct k_work *work)
 {
-	static bool pairing_button_pressed;
+	static bool pairing_button_pressed = false;
+	bool pressed = pinstate == BIT(2);
 
-	uint32_t buttons = button_state & has_changed;
+	if(!pressed) return;
+	
+	if (k_msgq_num_used_get(&mitm_queue)) {		
+		num_comp_reply(true);
+		pairing_button_pressed = true;
+		return;				
+	}
 
-	if (k_msgq_num_used_get(&mitm_queue)) {
-		if (buttons & KEY_PAIRING_ACCEPT) {
-			pairing_button_pressed = true;
-			num_comp_reply(true);
+	button_text_changed(pressed);
+			
+	size_t i;
 
-			return;
+	for (i = 0; i < CONFIG_BT_HIDS_MAX_CLIENT_COUNT; i++) {
+		if (!conn_mode[i].conn) {
+			advertising_start();
 		}
-
-		if (buttons & KEY_PAIRING_REJECT) {
-			pairing_button_pressed = true;
-			num_comp_reply(false);
-
-			return;
-		}
-	}
-
-	/* Do not take any action if the pairing button is released. */
-	if (pairing_button_pressed &&
-	    (has_changed & (KEY_PAIRING_ACCEPT | KEY_PAIRING_REJECT))) {
-		pairing_button_pressed = false;
-
-		return;
-	}
-
-	if (has_changed & KEY_TEXT_MASK) {
-		button_text_changed((button_state & KEY_TEXT_MASK) != 0);
-	}
-	if (has_changed & KEY_SHIFT_MASK) {
-		button_shift_changed((button_state & KEY_SHIFT_MASK) != 0);
-	}
-
-	if (has_changed & KEY_ADV_MASK) {
-		size_t i;
-
-		for (i = 0; i < CONFIG_BT_HIDS_MAX_CLIENT_COUNT; i++) {
-			if (!conn_mode[i].conn) {
-				advertising_start();
-				return;
-			}
-		}
-
-		printk("Cannot start advertising, all connections slots are"
-		       " taken\n");
 	}
 }
 
 
-static void configure_gpio(void)
-{
-	int err;
+static struct gpio_callback button_callback;
 
-	err = dk_buttons_init(button_changed);
-	if (err) {
-		printk("Cannot init buttons (err: %d)\n", err);
-	}
+
+K_WORK_DELAYABLE_DEFINE(button_proces, button_handler);
+
+static const struct gpio_dt_spec signal = GPIO_DT_SPEC_GET(ZEPHYR_USER_NODE, signal_gpios);
+
+
+
+void button_isr(const struct device *dev, struct gpio_callback *cb, uint32_t pins) {  
+  //gpio_pin_interrupt_configure_dt(&signal, GPIO_INT_DISABLE);
+  	LOG_INF("button pressed %d", pins);
+	pinstate = pins;
+
+  	k_work_schedule(&button_proces, K_NO_WAIT); 
 }
+
+
+void attachinterrupt(void) {
+
+	__ASSERT(device_is_ready(signal.port), "custom device not ready");
+	if(gpio_pin_configure_dt(&signal, GPIO_INPUT)) {
+    LOG_ERR("error configure signalgpio");
+  }
+
+	if(gpio_pin_interrupt_configure_dt(&signal, GPIO_INT_EDGE_TO_ACTIVE)) {  
+    LOG_ERR("error configure interrupt signalgpio");
+  };
+	gpio_init_callback(&button_callback, button_isr, BIT(signal.pin));
+	if(gpio_add_callback(signal.port, &button_callback)) {
+    LOG_ERR("callback for interrupt not set");
+ };
+}
+
 
 
 int main(void)
 {
 	int err;
 
-	printk("Starting HID device\n");
+	LOG_INF("Starting HID device");
 
-	configure_gpio();
+	attachinterrupt();
 
 	err = bt_conn_auth_cb_register(&conn_auth_callbacks);
 	if (err) {
