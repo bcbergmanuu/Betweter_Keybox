@@ -7,7 +7,7 @@
 
 / {
     zephyr,user {
-        signal-gpios = <&gpio0 3 GPIO_ACTIVE_HIGH> ,
+        signal-gpios = <&gpio1 11 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)> ,
                         <&gpio0 11 GPIO_ACTIVE_HIGH>;    
     };
     
@@ -24,6 +24,9 @@
     sense-edge-mask = <0xFFFFFFFF>; //<0x400>;
 };
 
+&gpio1 {
+    sense-edge-mask = <0xFFFFFFFF>; //<0x400>;
+};
 
 &i2c0 {	
     lsm6ds3tr_c: lsm6ds3tr-c@6a {

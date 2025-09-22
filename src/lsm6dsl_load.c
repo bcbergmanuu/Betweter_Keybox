@@ -108,6 +108,7 @@ int lsm6dsl_config_doubletap() {
 
 int lsm6dsl_init(/*struct storage_module *storage */)
 {    
+  return;
   int ret = 0;
   attachinterrupt();
   /* Initialize mems driver interface */  
@@ -154,7 +155,7 @@ int lsm6dsl_init(/*struct storage_module *storage */)
   ret |= lsm6dsl_rounding_mode_set(&dev_ctx, LSM6DSL_ROUND_XL);
   ret |= lsm6dsl_xl_data_rate_set(&dev_ctx,   LSM6DSL_XL_ODR_OFF);  //52Hz
   ret |= lsm6dsl_xl_hp_bandwidth_set(&dev_ctx, LSM6DSL_XL_HP_ODR_DIV_4);    //DIV_4
-  ret |= lsm6dsl_config_doubletap();
+  //ret |= lsm6dsl_config_doubletap();
   //lsm6dsl_tilt_sens_set(&dev_ctx, 1); 
   if(ret != 0) {
     LOG_ERR("settings error: %d", ret);

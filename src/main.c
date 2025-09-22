@@ -31,6 +31,7 @@
 
 #include <zephyr/device.h>
 #include <zephyr/drivers/pwm.h>
+#include <zephyr/usb/class/hid.h>
 
 
 
@@ -90,6 +91,8 @@ LOG_MODULE_REGISTER(HIDDEVICE, CONFIG_LOG_DEFAULT_LEVEL);
 
 /* Current report map construction requires exactly 8 buttons */
 BUILD_ASSERT((KEY_CTRL_CODE_MAX - KEY_CTRL_CODE_MIN) + 1 == 8);
+
+static const struct gpio_dt_spec button_usernode = GPIO_DT_SPEC_GET_BY_IDX(ZEPHYR_USER_NODE, signal_gpios, 0);
 
 /* OUT report internal indexes.
  *
@@ -160,7 +163,6 @@ K_MSGQ_DEFINE(mitm_queue,
 #define PWM_LED0    DT_ALIAS(pwm_led0)
 static const struct pwm_dt_spec pwm_led0 = PWM_DT_SPEC_GET(PWM_LED0);
 
-static uint32_t pinstate = 0;
 atomic_t fade_enabled = ATOMIC_INIT(1);
 
 void led_fade_thread(void)
@@ -202,7 +204,7 @@ static void advertising_start(void)
 		if (err == -EALREADY) {
 			LOG_INF("Advertising continued");
 		} else {
-			LOG_INF("Advertising failed to start (err %d)", err);
+			LOG_ERR("Advertising failed to start (err %d)", err);
 		}
 
 		return;
@@ -221,6 +223,7 @@ static void pairing_process(struct k_work *work)
 
 	err = k_msgq_peek(&mitm_queue, &pairing_data);
 	if (err) {
+		LOG_ERR("error pairing process %d", err);
 		return;
 	}
 
@@ -700,17 +703,17 @@ static int hid_kbd_state_key_clear(uint8_t key)
  *
  *  @return 0 on success or negative error code.
  */
-static int hid_buttons_press(const uint8_t *keys, size_t cnt)
+static int hid_buttons_press(uint8_t button)
 {
-	while (cnt--) {
-		int err;
+	
+	int err;
 
-		err = hid_kbd_state_key_set(*keys++);
-		if (err) {
-			LOG_INF("Cannot set selected key.");
-			return err;
-		}
+	err = hid_kbd_state_key_set(button);
+	if (err) {
+		LOG_INF("Cannot set selected key.");
+		return err;
 	}
+
 
 	return key_report_send();
 }
@@ -723,30 +726,30 @@ static int hid_buttons_press(const uint8_t *keys, size_t cnt)
  *
  *  @return 0 on success or negative error code.
  */
-static int hid_buttons_release(const uint8_t *keys, size_t cnt)
+static int hid_buttons_release(uint8_t button)
 {
-	while (cnt--) {
-		int err;
 
-		err = hid_kbd_state_key_clear(*keys++);
-		if (err) {
-			LOG_INF("Cannot clear selected key.");
-			return err;
-		}
+	int err;
+
+	err = hid_kbd_state_key_clear(button);
+	if (err) {
+		LOG_INF("Cannot clear selected key.");
+		return err;
 	}
+
 
 	return key_report_send();
 }
 
 
-static void button_text_changed(bool down)
+static void button_text_changed(bool down, uint8_t button)
 {
-	static const uint8_t chr = 'a';
-
 	if (down) {
-		hid_buttons_press(&chr, 1);
+		LOG_INF("button press down");
+		hid_buttons_press(button);
 	} else {
-		hid_buttons_release(&chr, 1);		
+		LOG_INF("button release");
+		hid_buttons_release(button);		
 	}
 }
 
@@ -781,61 +784,54 @@ static void num_comp_reply(bool accept)
 }
 
 
-static void button_handler(struct k_work *work)
-{
-	static bool pairing_button_pressed = false;
-	bool pressed = pinstate == 8;
 
-	if(!pressed) return;
-	
-	if (k_msgq_num_used_get(&mitm_queue)) {		
-		num_comp_reply(true);
-		pairing_button_pressed = true;
+static void button_handler(struct k_work *work)
+{		
+	gpio_port_value_t pinstate_current;
+	gpio_port_get(button_usernode.port, &pinstate_current);
+	LOG_INF("current pinstate: %u", pinstate_current);
+	bool pressed = pinstate_current == BIT(button_usernode.pin);	
+
+	if (k_msgq_num_used_get(&mitm_queue) && pressed) {		
+		num_comp_reply(true);	
 		return;				
 	}
 
-	button_text_changed(pressed);
-			
+	uint8_t button = HID_KEY_DOWN;
+	button_text_changed(pressed, button);
+		
 	size_t i;
-
+	//todo: only if not already advertising
 	for (i = 0; i < CONFIG_BT_HIDS_MAX_CLIENT_COUNT; i++) {
 		if (!conn_mode[i].conn) {
 			advertising_start();
 		}
 	}
-}
 
+}
 
 static struct gpio_callback button_callback;
 
-
 K_WORK_DELAYABLE_DEFINE(button_proces, button_handler);
 
-static const struct gpio_dt_spec button_pin = GPIO_DT_SPEC_GET_BY_IDX(ZEPHYR_USER_NODE, signal_gpios, 0);
 
-
-
-void button_isr(const struct device *dev, struct gpio_callback *cb, uint32_t pins) {  
-  //gpio_pin_interrupt_configure_dt(&signal, GPIO_INT_DISABLE);
-  	LOG_INF("button pressed %d", pins);
-	pinstate = pins;
-
+void button_isr(const struct device *dev, struct gpio_callback *cb, uint32_t pins) {      	
   	k_work_schedule(&button_proces, K_NO_WAIT); 
 }
 
 
 void attachinterrupt_button(void) {
 
-	__ASSERT(device_is_ready(button_pin.port), "custom device not ready");
-	if(gpio_pin_configure_dt(&button_pin, GPIO_INPUT)) {
+	__ASSERT(device_is_ready(button_usernode.port), "custom device not ready");
+	if(gpio_pin_configure_dt(&button_usernode, GPIO_INPUT)) {
     LOG_ERR("error configure signalgpio");
   }
 
-	if(gpio_pin_interrupt_configure_dt(&button_pin, GPIO_INT_EDGE_TO_ACTIVE)) {  
+	if(gpio_pin_interrupt_configure_dt(&button_usernode, GPIO_INT_EDGE_BOTH)) {  
     LOG_ERR("error configure interrupt signalgpio");
   };
-	gpio_init_callback(&button_callback, button_isr, BIT(button_pin.pin));
-	if(gpio_add_callback(button_pin.port, &button_callback)) {
+	gpio_init_callback(&button_callback, button_isr, BIT(button_usernode.pin));
+	if(gpio_add_callback(button_usernode.port, &button_callback)) {
     LOG_ERR("callback for interrupt not set");
  };
 }
