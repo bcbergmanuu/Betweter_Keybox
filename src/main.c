@@ -8,7 +8,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <errno.h>
-#include <zephyr/sys/printk.h>
+
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/kernel.h>
 #include <zephyr/drivers/gpio.h>
@@ -200,16 +200,16 @@ static void advertising_start(void)
 			      ARRAY_SIZE(sd));
 	if (err) {
 		if (err == -EALREADY) {
-			printk("Advertising continued\n");
+			LOG_INF("Advertising continued");
 		} else {
-			printk("Advertising failed to start (err %d)\n", err);
+			LOG_INF("Advertising failed to start (err %d)", err);
 		}
 
 		return;
 	}
 
 	is_adv = true;
-	printk("Advertising successfully started\n");
+	LOG_INF("Advertising successfully started");
 }
 
 static void pairing_process(struct k_work *work)
@@ -227,7 +227,7 @@ static void pairing_process(struct k_work *work)
 	bt_addr_le_to_str(bt_conn_get_dst(pairing_data.conn),
 			  addr, sizeof(addr));
 
-	printk("Passkey for %s: %06u\n", addr, pairing_data.passkey);
+	LOG_INF("Passkey for %s: %06u", addr, pairing_data.passkey);
 	atomic_set(&fade_enabled, 1);;
 }
 
@@ -239,16 +239,16 @@ static void connected(struct bt_conn *conn, uint8_t err)
 	bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
 
 	if (err) {
-		printk("Failed to connect to %s 0x%02x %s\n", addr, err, bt_hci_err_to_str(err));
+		LOG_INF("Failed to connect to %s 0x%02x %s", addr, err, bt_hci_err_to_str(err));
 		return;
 	}
 
-	printk("Connected %s\n", addr);	
+	LOG_INF("Connected %s", addr);	
 
 	err = bt_hids_connected(&hids_obj, conn);
 
 	if (err) {
-		printk("Failed to notify HID service about connection\n");
+		LOG_INF("Failed to notify HID service about connection");
 		return;
 	}
 
@@ -273,12 +273,12 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 
 	bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
 
-	printk("Disconnected from %s, reason 0x%02x %s\n", addr, reason, bt_hci_err_to_str(reason));
+	LOG_INF("Disconnected from %s, reason 0x%02x %s", addr, reason, bt_hci_err_to_str(reason));
 
 	err = bt_hids_disconnected(&hids_obj, conn);
 
 	if (err) {
-		printk("Failed to notify HID service about disconnection\n");
+		LOG_INF("Failed to notify HID service about disconnection");
 	}
 
 	for (size_t i = 0; i < CONFIG_BT_HIDS_MAX_CLIENT_COUNT; i++) {
@@ -291,7 +291,7 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 		}
 	}
 
-	printk("Advertising stopped after disconnect\n");
+	LOG_INF("Advertising stopped after disconnect");
 	bt_le_adv_stop();
 	is_adv = false;
 	advertising_start();
@@ -305,9 +305,9 @@ static void security_changed(struct bt_conn *conn, bt_security_t level,
 	bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
 
 	if (!err) {
-		printk("Security changed: %s level %u\n", addr, level);
+		LOG_INF("Security changed: %s level %u", addr, level);
 	} else {
-		printk("Security failed: %s level %u err %d %s\n", addr, level, err,
+		LOG_INF("Security failed: %s level %u err %d %s", addr, level, err,
 		       bt_security_err_to_str(err));
 	}
 }
@@ -333,12 +333,12 @@ static void hids_outp_rep_handler(struct bt_hids_rep *rep,
 	char addr[BT_ADDR_LE_STR_LEN];
 
 	if (!write) {
-		printk("Output report read\n");
+		LOG_INF("Output report read");
 		return;
 	};
 
 	bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
-	printk("Output report has been received %s\n", addr);
+	LOG_INF("Output report has been received %s", addr);
 	caps_lock_handler(rep);
 }
 
@@ -350,12 +350,12 @@ static void hids_boot_kb_outp_rep_handler(struct bt_hids_rep *rep,
 	char addr[BT_ADDR_LE_STR_LEN];
 
 	if (!write) {
-		printk("Output report read\n");
+		LOG_INF("Output report read");
 		return;
 	};
 
 	bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
-	printk("Boot Keyboard Output report has been received %s\n", addr);
+	LOG_INF("Boot Keyboard Output report has been received %s", addr);
 	caps_lock_handler(rep);
 }
 
@@ -373,7 +373,7 @@ static void hids_pm_evt_handler(enum bt_hids_pm_evt evt,
 	}
 
 	if (i >= CONFIG_BT_HIDS_MAX_CLIENT_COUNT) {
-		printk("Cannot find connection handle when processing PM");
+		LOG_INF("Cannot find connection handle when processing PM");
 		return;
 	}
 
@@ -381,12 +381,12 @@ static void hids_pm_evt_handler(enum bt_hids_pm_evt evt,
 
 	switch (evt) {
 	case BT_HIDS_PM_EVT_BOOT_MODE_ENTERED:
-		printk("Boot mode entered %s\n", addr);
+		LOG_INF("Boot mode entered %s", addr);
 		conn_mode[i].in_boot_mode = true;
 		break;
 
 	case BT_HIDS_PM_EVT_REPORT_MODE_ENTERED:
-		printk("Report mode entered %s\n", addr);
+		LOG_INF("Report mode entered %s", addr);
 		conn_mode[i].in_boot_mode = false;
 		break;
 
@@ -479,7 +479,7 @@ static void hid_init(void)
 	hids_init_obj.pm_evt_handler = hids_pm_evt_handler;
 
 	err = bt_hids_init(&hids_obj, &hids_init_obj);
-	__ASSERT(err == 0, "HIDS initialization failed\n");
+	__ASSERT(err == 0, "HIDS initialization failed");
 }
 
 static void auth_passkey_display(struct bt_conn *conn, unsigned int passkey)
@@ -488,7 +488,7 @@ static void auth_passkey_display(struct bt_conn *conn, unsigned int passkey)
 
 	bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
 
-	printk("Passkey for %s: %06u\n", addr, passkey);
+	LOG_INF("Passkey for %s: %06u", addr, passkey);
 }
 
 
@@ -503,7 +503,7 @@ static void auth_passkey_confirm(struct bt_conn *conn, unsigned int passkey)
 
 	err = k_msgq_put(&mitm_queue, &pairing_data, K_NO_WAIT);
 	if (err) {
-		printk("Pairing queue is full. Purge previous data.\n");
+		LOG_INF("Pairing queue is full. Purge previous data.");
 	}
 
 	/* In the case of multiple pairing requests, trigger
@@ -524,7 +524,7 @@ static void auth_cancel(struct bt_conn *conn)
 
 	bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
 
-	printk("Pairing cancelled: %s\n", addr);
+	LOG_INF("Pairing cancelled: %s", addr);
 }
 
 
@@ -535,7 +535,7 @@ static void pairing_complete(struct bt_conn *conn, bool bonded)
 
 	bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
 
-	printk("Pairing completed: %s, bonded: %d\n", addr, bonded);
+	LOG_INF("Pairing completed: %s, bonded: %d", addr, bonded);
 }
 
 
@@ -555,7 +555,7 @@ static void pairing_failed(struct bt_conn *conn, enum bt_security_err reason)
 
 	bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
 
-	printk("Pairing failed conn: %s, reason %d %s\n", addr, reason,
+	LOG_INF("Pairing failed conn: %s, reason %d %s", addr, reason,
 	       bt_security_err_to_str(reason));
 
 	atomic_set(&fade_enabled, 0);
@@ -628,7 +628,7 @@ static int key_report_send(void)
 						  conn_mode[i].in_boot_mode,
 						  conn_mode[i].conn);
 			if (err) {
-				printk("Key report send error: %d\n", err);
+				LOG_INF("Key report send error: %d", err);
 				return err;
 			}
 		}
@@ -707,7 +707,7 @@ static int hid_buttons_press(const uint8_t *keys, size_t cnt)
 
 		err = hid_kbd_state_key_set(*keys++);
 		if (err) {
-			printk("Cannot set selected key.\n");
+			LOG_INF("Cannot set selected key.");
 			return err;
 		}
 	}
@@ -730,7 +730,7 @@ static int hid_buttons_release(const uint8_t *keys, size_t cnt)
 
 		err = hid_kbd_state_key_clear(*keys++);
 		if (err) {
-			printk("Cannot clear selected key.\n");
+			LOG_INF("Cannot clear selected key.");
 			return err;
 		}
 	}
@@ -767,10 +767,10 @@ static void num_comp_reply(bool accept)
 
 	if (accept) {
 		bt_conn_auth_passkey_confirm(conn);
-		printk("Numeric Match, conn %p\n", conn);
+		LOG_INF("Numeric Match, conn"); //" %p", conn);
 	} else {
 		bt_conn_auth_cancel(conn);
-		printk("Numeric Reject, conn %p\n", conn);
+		LOG_INF("Numeric Reject, conn ");//%p", conn);
 	}
 
 	bt_conn_unref(pairing_data.conn);
@@ -784,7 +784,7 @@ static void num_comp_reply(bool accept)
 static void button_handler(struct k_work *work)
 {
 	static bool pairing_button_pressed = false;
-	bool pressed = pinstate == BIT(2);
+	bool pressed = pinstate == 8;
 
 	if(!pressed) return;
 	
@@ -811,7 +811,7 @@ static struct gpio_callback button_callback;
 
 K_WORK_DELAYABLE_DEFINE(button_proces, button_handler);
 
-static const struct gpio_dt_spec signal = GPIO_DT_SPEC_GET(ZEPHYR_USER_NODE, signal_gpios);
+static const struct gpio_dt_spec button_pin = GPIO_DT_SPEC_GET_BY_IDX(ZEPHYR_USER_NODE, signal_gpios, 0);
 
 
 
@@ -824,18 +824,18 @@ void button_isr(const struct device *dev, struct gpio_callback *cb, uint32_t pin
 }
 
 
-void attachinterrupt(void) {
+void attachinterrupt_button(void) {
 
-	__ASSERT(device_is_ready(signal.port), "custom device not ready");
-	if(gpio_pin_configure_dt(&signal, GPIO_INPUT)) {
+	__ASSERT(device_is_ready(button_pin.port), "custom device not ready");
+	if(gpio_pin_configure_dt(&button_pin, GPIO_INPUT)) {
     LOG_ERR("error configure signalgpio");
   }
 
-	if(gpio_pin_interrupt_configure_dt(&signal, GPIO_INT_EDGE_TO_ACTIVE)) {  
+	if(gpio_pin_interrupt_configure_dt(&button_pin, GPIO_INT_EDGE_TO_ACTIVE)) {  
     LOG_ERR("error configure interrupt signalgpio");
   };
-	gpio_init_callback(&button_callback, button_isr, BIT(signal.pin));
-	if(gpio_add_callback(signal.port, &button_callback)) {
+	gpio_init_callback(&button_callback, button_isr, BIT(button_pin.pin));
+	if(gpio_add_callback(button_pin.port, &button_callback)) {
     LOG_ERR("callback for interrupt not set");
  };
 }
@@ -848,17 +848,17 @@ int main(void)
 
 	LOG_INF("Starting HID device");
 
-	attachinterrupt();
+	attachinterrupt_button();
 
 	err = bt_conn_auth_cb_register(&conn_auth_callbacks);
 	if (err) {
-		printk("Failed to register authorization callbacks.\n");
+		LOG_INF("Failed to register authorization callbacks.");
 		return 0;
 	}
 
 	err = bt_conn_auth_info_cb_register(&conn_auth_info_callbacks);
 	if (err) {
-		printk("Failed to register authorization info callbacks.\n");
+		LOG_INF("Failed to register authorization info callbacks.");
 		return 0;
 	}
 
@@ -866,16 +866,16 @@ int main(void)
 
 	err = bt_enable(NULL);
 	if (err) {
-		printk("Bluetooth init failed (err %d)\n", err);
+		LOG_INF("Bluetooth init failed (err %d)", err);
 		return 0;
 	}
 
 	if (!pwm_is_ready_dt(&pwm_led0)) {
-		printk("Error: PWM device %s is not ready\n", pwm_led0.dev->name);
+		LOG_INF("Error: PWM device %s is not ready", pwm_led0.dev->name);
 		return 0;
 	}
 
-	printk("Bluetooth initialized\n");
+	LOG_INF("Bluetooth initialized");
 
 	if (IS_ENABLED(CONFIG_SETTINGS)) {
 		settings_load();

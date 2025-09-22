@@ -1,0 +1,57 @@
+/*
+ * Copyright (c) 2025 Nordic Semiconductor ASA
+ *
+ * SPDX-License-Identifier: LicenseRef-Nordic-5-Clause
+ */
+
+
+/ {
+    zephyr,user {
+        signal-gpios = <&gpio0 3 GPIO_ACTIVE_HIGH> ,
+                        <&gpio0 11 GPIO_ACTIVE_HIGH>;    
+    };
+    
+    msm261d3526hicpm-c-en {
+        status = "disabled";
+	};
+	
+    aliases {
+		spi-flash0 = &p25q16h;
+	};
+};
+
+&gpio0 {
+    sense-edge-mask = <0xFFFFFFFF>; //<0x400>;
+};
+
+
+&i2c0 {	
+    lsm6ds3tr_c: lsm6ds3tr-c@6a {
+        status = "disabled";
+    };
+};
+
+&uart0 {
+    status = "disabled";
+};
+
+
+&spi2 {
+    status = "disabled";
+};
+
+&i2c1 {
+    status = "disabled";
+};
+
+&ieee802154 {
+    status = "disabled";
+};
+
+&rtc0 {
+	status = "okay";
+};
+
+// &usbd {
+//     status = "disabled";
+// };
