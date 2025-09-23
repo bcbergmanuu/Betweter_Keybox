@@ -1,6 +1,8 @@
 {
     "files.associations": {
-        "bluetooth.h": "c"
+        "bluetooth.h": "c",
+        "compare": "c",
+        "dis.h": "c"
     },
     "nrf-connect.debugging.bindings": {
         "${workspaceFolder}/build_sense": "Launch build_sense"

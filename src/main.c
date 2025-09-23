@@ -30,9 +30,8 @@
 #include <zephyr/bluetooth/services/dis.h>
 
 #include <zephyr/device.h>
-#include <zephyr/drivers/pwm.h>
 #include <zephyr/usb/class/hid.h>
-
+#include "storage_nvs.h"
 
 
 LOG_MODULE_REGISTER(HIDDEVICE, CONFIG_LOG_DEFAULT_LEVEL);
@@ -117,6 +116,92 @@ BT_HIDS_DEF(hids_obj,
 	    OUTPUT_REPORT_MAX_LEN,
 	    INPUT_REPORT_KEYS_MAX_LEN);
 
+static struct bt_uuid_128 keyboard_betweter_prop = BT_UUID_INIT_128(
+	BT_UUID_128_ENCODE(0xa6c47c93, 0x8a19, 0x4ca5, 0x976e, 0xde7b871f11a0));
+
+static struct bt_uuid_128 ble_keyboard_key_prop = BT_UUID_INIT_128(
+	BT_UUID_128_ENCODE(0xd97b2503, 0xa35c, 0x4295, 0xbd21, 0xf96823e915a2));
+		
+static struct bt_uuid_128 ble_device_identifier_prop = BT_UUID_INIT_128(
+	BT_UUID_128_ENCODE(0x56a342cc, 0x0379, 0x497d, 0xbd2d, 0xe778c69badda));	
+
+static uint8_t keyboard_key_buff[1];
+static uint8_t ble_identifier_value[2];
+
+static ssize_t read_identifier(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+			void *buf, uint16_t len, uint16_t offset) {
+
+	read_device_identifier(ble_identifier_value);
+	//memcpy(ble_identifier_value, &uniqueId, sizeof(uint8_t));
+
+	const uint8_t *value = attr->user_data;	
+
+	return bt_gatt_attr_read(conn, attr, buf, len, offset, value, sizeof(ble_identifier_value));
+}
+
+
+static ssize_t write_identifier(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+ 			 const void *buf, uint16_t len, uint16_t offset,
+ 			 uint8_t flags) {
+
+ 	uint8_t *value = attr->user_data;
+
+	if (offset + len > sizeof(ble_identifier_value)) {
+		return BT_GATT_ERR(BT_ATT_ERR_INVALID_OFFSET);
+	}
+
+	memcpy(value + offset, buf, len);
+	
+	memcpy(ble_identifier_value, value, 2*sizeof(uint8_t));
+	write_device_identifier(ble_identifier_value);
+	
+ 	return len;
+}
+
+static ssize_t read_ble_keyboard_key(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+			void *buf, uint16_t len, uint16_t offset)
+{
+	
+	get_keyboard_key(keyboard_key_buff);	
+
+	const uint8_t *value = attr->user_data;	
+
+	return bt_gatt_attr_read(conn, attr, buf, len, offset, value, sizeof(keyboard_key_buff));
+}
+
+static ssize_t write_ble_keyboard_key(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+ 			 const void *buf, uint16_t len, uint16_t offset,
+ 			 uint8_t flags) {
+
+ 	uint8_t *value = attr->user_data;
+
+	if (offset + len > sizeof(keyboard_key_buff)) {
+		return BT_GATT_ERR(BT_ATT_ERR_INVALID_OFFSET);
+	}
+	memcpy(value + offset, buf, len);
+	
+	memcpy(keyboard_key_buff, value, sizeof(uint8_t));
+	set_keyboard_key(keyboard_key_buff);
+	
+ 	return len;
+}
+
+
+
+BT_GATT_SERVICE_DEFINE(keyboard_betweter_svc,
+	BT_GATT_PRIMARY_SERVICE(&keyboard_betweter_prop),
+	
+	BT_GATT_CHARACTERISTIC(&ble_device_identifier_prop.uuid,
+			       BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
+			       BT_GATT_PERM_READ | BT_GATT_PERM_WRITE,
+			       read_identifier, write_identifier, ble_identifier_value),
+
+	BT_GATT_CHARACTERISTIC(&ble_keyboard_key_prop.uuid, 
+	 		       BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
+	 		       BT_GATT_PERM_READ | BT_GATT_PERM_WRITE,	 		       
+	 		       read_ble_keyboard_key, write_ble_keyboard_key, keyboard_key_buff),
+);
+
 static volatile bool is_adv;
 
 static const struct bt_data ad[] = {
@@ -157,37 +242,8 @@ K_MSGQ_DEFINE(mitm_queue,
 
 
 
-#define PWM_PERIOD_USEC 2000   /* 2 kHz = 500 µs period */
-#define FADE_STEPS      100
-#define FADE_INTERVAL   10     /* ms per step → 1s fade in/out */
-#define PWM_LED0    DT_ALIAS(pwm_led0)
-static const struct pwm_dt_spec pwm_led0 = PWM_DT_SPEC_GET(PWM_LED0);
 
-atomic_t fade_enabled = ATOMIC_INIT(1);
-
-void led_fade_thread(void)
-{
-    uint32_t pulse;
-
-    while (1) {
-		while(!(atomic_get(&fade_enabled)) ) {
-			k_sleep(K_SECONDS(1));
-		}
-        /* Fade in */
-        for (int i = 0; i <= FADE_STEPS; i++) {
-            pulse = (PWM_PERIOD_USEC * i) / FADE_STEPS;
-            pwm_set_dt(&pwm_led0, PWM_USEC(PWM_PERIOD_USEC), PWM_USEC(pulse));
-            k_msleep(FADE_INTERVAL);
-        }
-
-        /* Fade out */
-        for (int i = FADE_STEPS; i >= 0; i--) {
-            pulse = (PWM_PERIOD_USEC * i) / FADE_STEPS;
-            pwm_set_dt(&pwm_led0, PWM_USEC(PWM_PERIOD_USEC), PWM_USEC(pulse));
-            k_msleep(FADE_INTERVAL);
-        }
-    }	
-}
+atomic_t ble_connected = ATOMIC_INIT(1);
 
 static void advertising_start(void)
 {
@@ -231,7 +287,7 @@ static void pairing_process(struct k_work *work)
 			  addr, sizeof(addr));
 
 	LOG_INF("Passkey for %s: %06u", addr, pairing_data.passkey);
-	atomic_set(&fade_enabled, 1);;
+
 }
 
 
@@ -559,9 +615,7 @@ static void pairing_failed(struct bt_conn *conn, enum bt_security_err reason)
 	bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
 
 	LOG_INF("Pairing failed conn: %s, reason %d %s", addr, reason,
-	       bt_security_err_to_str(reason));
-
-	atomic_set(&fade_enabled, 0);
+	       bt_security_err_to_str(reason));	
 }
 
 static struct bt_conn_auth_cb conn_auth_callbacks = {
@@ -761,7 +815,7 @@ static void num_comp_reply(bool accept)
 	struct pairing_data_mitm pairing_data;
 	struct bt_conn *conn;
 
-	atomic_set(&fade_enabled, 0);
+	
 	if (k_msgq_get(&mitm_queue, &pairing_data, K_NO_WAIT) != 0) {
 		return;
 	}
@@ -866,11 +920,6 @@ int main(void)
 		return 0;
 	}
 
-	if (!pwm_is_ready_dt(&pwm_led0)) {
-		LOG_INF("Error: PWM device %s is not ready", pwm_led0.dev->name);
-		return 0;
-	}
-
 	LOG_INF("Bluetooth initialized");
 
 	if (IS_ENABLED(CONFIG_SETTINGS)) {
@@ -883,6 +932,3 @@ int main(void)
 	
 	k_sleep(K_FOREVER);		
 }
-
-K_THREAD_DEFINE(led_fade_tid, 1024, led_fade_thread, NULL, NULL, NULL,
-                5, 0, 0);

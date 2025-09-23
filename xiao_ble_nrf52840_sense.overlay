@@ -7,21 +7,19 @@
 
 / {
     zephyr,user {
-        signal-gpios = <&gpio1 11 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)> ,
-                        <&gpio0 11 GPIO_ACTIVE_HIGH>;    
+        signal-gpios = <&gpio1 11 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;                        
     };
     
     msm261d3526hicpm-c-en {
         status = "disabled";
 	};
+    lsm6ds3tr-c-en {
+        status = "disabled";
+    };
 	
     aliases {
 		spi-flash0 = &p25q16h;
 	};
-};
-
-&gpio0 {
-    sense-edge-mask = <0xFFFFFFFF>; //<0x400>;
 };
 
 &gpio1 {
@@ -32,6 +30,7 @@
     lsm6ds3tr_c: lsm6ds3tr-c@6a {
         status = "disabled";
     };
+    status = "disabled";
 };
 
 &uart0 {
@@ -54,6 +53,11 @@
 &rtc0 {
 	status = "okay";
 };
+
+&pwm0 {
+    status = "disabled";
+};
+
 
 // &usbd {
 //     status = "disabled";
