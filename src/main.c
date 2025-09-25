@@ -4,10 +4,10 @@
  * SPDX-License-Identifier: LicenseRef-Nordic-5-Clause
  */
 
-#include <zephyr/types.h>
-#include <stddef.h>
-#include <string.h>
-#include <errno.h>
+//#include <zephyr/types.h>
+//#include <stddef.h>
+
+//#include <errno.h>
 
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/kernel.h>
@@ -30,15 +30,16 @@
 #include <zephyr/bluetooth/services/dis.h>
 
 #include <zephyr/device.h>
-#include <zephyr/usb/class/hid.h>
+#include <zephyr/sys/poweroff.h>
 #include "storage_nvs.h"
+// #include <zephyr/usb/class/hid.h>
 
 
 LOG_MODULE_REGISTER(HIDDEVICE, CONFIG_LOG_DEFAULT_LEVEL);
 
 
 #define ZEPHYR_USER_NODE DT_PATH(zephyr_user)
-#define DEVICE_NAME     CONFIG_BT_DEVICE_NAME
+#define DEVICE_NAME "betweter_kb_"
 #define DEVICE_NAME_LEN (sizeof(DEVICE_NAME) - 1)
 
 #define BASE_USB_HID_SPEC_VERSION   0x0101
@@ -50,8 +51,7 @@ LOG_MODULE_REGISTER(HIDDEVICE, CONFIG_LOG_DEFAULT_LEVEL);
 #define MODIFIER_KEY_POS                 0
 #define SHIFT_KEY_CODE                   0x02
 #define SCAN_CODE_POS                    2
-#define KEYS_MAX_LEN                    (INPUT_REPORT_KEYS_MAX_LEN - \
-					SCAN_CODE_POS)
+#define KEYS_MAX_LEN                    (INPUT_REPORT_KEYS_MAX_LEN - 	SCAN_CODE_POS)
 
 #define ADV_LED_BLINK_INTERVAL  1000
 
@@ -125,17 +125,15 @@ static struct bt_uuid_128 ble_keyboard_key_prop = BT_UUID_INIT_128(
 static struct bt_uuid_128 ble_device_identifier_prop = BT_UUID_INIT_128(
 	BT_UUID_128_ENCODE(0x56a342cc, 0x0379, 0x497d, 0xbd2d, 0xe778c69badda));	
 
-static uint8_t keyboard_key_buff[1];
-static uint8_t ble_identifier_value[2];
+static uint8_t keyboard_key_buff[1] = {51}; 
+static uint8_t ble_identifier_value[2] = {101,48};  //a0
 
 static ssize_t read_identifier(struct bt_conn *conn, const struct bt_gatt_attr *attr,
-			void *buf, uint16_t len, uint16_t offset) {
-
-	read_device_identifier(ble_identifier_value);
-	//memcpy(ble_identifier_value, &uniqueId, sizeof(uint8_t));
+			void *buf, uint16_t len, uint16_t offset) {	
 
 	const uint8_t *value = attr->user_data;	
-
+	
+	read_device_identifier(ble_identifier_value);
 	return bt_gatt_attr_read(conn, attr, buf, len, offset, value, sizeof(ble_identifier_value));
 }
 
@@ -152,7 +150,7 @@ static ssize_t write_identifier(struct bt_conn *conn, const struct bt_gatt_attr 
 
 	memcpy(value + offset, buf, len);
 	
-	memcpy(ble_identifier_value, value, 2*sizeof(uint8_t));
+	memcpy(ble_identifier_value, value, 2*sizeof(uint8_t));		
 	write_device_identifier(ble_identifier_value);
 	
  	return len;
@@ -161,10 +159,8 @@ static ssize_t write_identifier(struct bt_conn *conn, const struct bt_gatt_attr 
 static ssize_t read_ble_keyboard_key(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 			void *buf, uint16_t len, uint16_t offset)
 {
-	
-	get_keyboard_key(keyboard_key_buff);	
-
 	const uint8_t *value = attr->user_data;	
+	get_keyboard_key(keyboard_key_buff);
 
 	return bt_gatt_attr_read(conn, attr, buf, len, offset, value, sizeof(keyboard_key_buff));
 }
@@ -180,7 +176,7 @@ static ssize_t write_ble_keyboard_key(struct bt_conn *conn, const struct bt_gatt
 	}
 	memcpy(value + offset, buf, len);
 	
-	memcpy(keyboard_key_buff, value, sizeof(uint8_t));
+	memcpy(keyboard_key_buff, value, sizeof(uint8_t));	
 	set_keyboard_key(keyboard_key_buff);
 	
  	return len;
@@ -193,13 +189,14 @@ BT_GATT_SERVICE_DEFINE(keyboard_betweter_svc,
 	
 	BT_GATT_CHARACTERISTIC(&ble_device_identifier_prop.uuid,
 			       BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
-			       BT_GATT_PERM_READ | BT_GATT_PERM_WRITE,
+			       BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_AUTHEN,
 			       read_identifier, write_identifier, ble_identifier_value),
 
 	BT_GATT_CHARACTERISTIC(&ble_keyboard_key_prop.uuid, 
 	 		       BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
-	 		       BT_GATT_PERM_READ | BT_GATT_PERM_WRITE,	 		       
+	 		       BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_AUTHEN,	 		       
 	 		       read_ble_keyboard_key, write_ble_keyboard_key, keyboard_key_buff),
+				   
 );
 
 static volatile bool is_adv;
@@ -213,9 +210,9 @@ static const struct bt_data ad[] = {
 					  BT_UUID_16_ENCODE(BT_UUID_BAS_VAL)),
 };
 
-static const struct bt_data sd[] = {
-	BT_DATA(BT_DATA_NAME_COMPLETE, DEVICE_NAME, DEVICE_NAME_LEN),
-};
+static struct bt_data sd[] = {0};
+	//BT_DATA(BT_DATA_NAME_COMPLETE, DEVICE_NAME, DEVICE_NAME_LEN),
+//};
 
 static struct conn_mode {
 	struct bt_conn *conn;
@@ -245,6 +242,25 @@ K_MSGQ_DEFINE(mitm_queue,
 
 atomic_t ble_connected = ATOMIC_INIT(1);
 
+static void adv_timer_work_handler(struct k_work *work);
+static void advertising_stop(struct k_timer *timer);
+
+K_TIMER_DEFINE(adv_timer,advertising_stop, NULL);
+K_WORK_DEFINE(adv_timer_work, adv_timer_work_handler);
+
+
+static void advertising_stop(struct k_timer *timer) {
+	k_work_submit(&adv_timer_work);
+}
+
+static void adv_timer_work_handler(struct k_work *work) {
+	LOG_INF("adv_timer ended, power switch off");
+	k_timer_stop(&adv_timer);
+	bt_le_adv_stop();	
+	k_sleep(K_SECONDS(1));
+	//sys_poweroff();	
+}
+
 static void advertising_start(void)
 {
 	int err;
@@ -254,8 +270,20 @@ static void advertising_start(void)
 						BT_GAP_ADV_FAST_INT_MAX_2,
 						NULL);
 
+	//reconstruct sd array:
+	
+	char new_adv_name[DEVICE_NAME_LEN+3];	
+	snprintf(new_adv_name, DEVICE_NAME_LEN+3, "%s%s", DEVICE_NAME, ble_identifier_value);
+
+	struct bt_data new_sd_item = {.type = BT_DATA_NAME_COMPLETE, .data = (const uint8_t *)new_adv_name, .data_len = DEVICE_NAME_LEN+3};
+	sd[0] = new_sd_item;
+
+	bt_set_name(new_adv_name);
+
 	err = bt_le_adv_start(adv_param, ad, ARRAY_SIZE(ad), sd,
 			      ARRAY_SIZE(sd));
+		
+	
 	if (err) {
 		if (err == -EALREADY) {
 			LOG_INF("Advertising continued");
@@ -268,6 +296,8 @@ static void advertising_start(void)
 
 	is_adv = true;
 	LOG_INF("Advertising successfully started");
+	k_timer_stop(&adv_timer);
+	k_timer_start(&adv_timer, K_SECONDS(60), K_NO_WAIT);
 }
 
 static void pairing_process(struct k_work *work)
@@ -319,7 +349,7 @@ static void connected(struct bt_conn *conn, uint8_t err)
 		}
 	}
 
-
+	k_timer_stop(&adv_timer);
 	is_adv = false;
 }
 
@@ -350,10 +380,11 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 		}
 	}
 
-	LOG_INF("Advertising stopped after disconnect");
+	
 	bt_le_adv_stop();
+	LOG_INF("Advertising stopped after disconnect");
 	is_adv = false;
-	advertising_start();
+	
 }
 
 static void security_changed(struct bt_conn *conn, bt_security_t level,
@@ -851,11 +882,10 @@ static void button_handler(struct k_work *work)
 		return;				
 	}
 
-	uint8_t button = HID_KEY_DOWN;
-	button_text_changed(pressed, button);
+	//uint8_t button = HID_KEY_DOWN;
+	button_text_changed(pressed, keyboard_key_buff[0]);
 		
-	size_t i;
-	//todo: only if not already advertising
+	size_t i;	
 	for (i = 0; i < CONFIG_BT_HIDS_MAX_CLIENT_COUNT; i++) {
 		if (!conn_mode[i].conn) {
 			advertising_start();
@@ -924,11 +954,15 @@ int main(void)
 
 	if (IS_ENABLED(CONFIG_SETTINGS)) {
 		settings_load();
-	}
-
-	advertising_start();
+	}	
+	k_sleep(K_MSEC(100));
+	get_keyboard_key(keyboard_key_buff);
+	LOG_INF("keyboard_key: %d", keyboard_key_buff[0]);
+	read_device_identifier(ble_identifier_value);
+	LOG_INF("identifier_value: %d, %d", ble_identifier_value[0], ble_identifier_value[1]);
 
 	k_work_init(&pairing_work, pairing_process);
 	
 	k_sleep(K_FOREVER);		
+	return 0;
 }

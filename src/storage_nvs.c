@@ -9,12 +9,12 @@
 
 #include "storage_nvs.h"
 
-#define NVS_PARTITION		storage_partition
+#define NVS_PARTITION		nvs_storage
 #define NVS_PARTITION_DEVICE	FIXED_PARTITION_DEVICE(NVS_PARTITION)
 #define NVS_PARTITION_OFFSET	FIXED_PARTITION_OFFSET(NVS_PARTITION)
 
-#define NVS_KEYBOARD_KEY_ID 10
-#define NVS_DEVICE_ID 12
+#define NVS_KEYBOARD_KEY_ID 1
+#define NVS_DEVICE_ID 2
 
 
 LOG_MODULE_REGISTER(STORAGE_MODULE, CONFIG_LOG_DEFAULT_LEVEL);
@@ -60,10 +60,7 @@ int init_internal_storage() {
 	LOG_INF("fs sector size = %d", info.size);
 	if (rc) {
 		LOG_ERR("internal flash init failed, rc=%d", rc);		
-	}  
-	uint8_t identifier[2] = {0};
-	rc |= write_device_identifier(identifier);
-	rc |= set_keyboard_key(identifier);
+	}  		
 	return rc;
 }
 
@@ -88,7 +85,7 @@ int init_storage() {
     int rc = 0;
 	rc |= init_internal_storage();
 
-	return 0;
+	
 	
 	spi_flash_dev = DEVICE_DT_GET(DT_ALIAS(spi_flash0));	
 	if (!device_is_ready(spi_flash_dev)) {
@@ -110,8 +107,8 @@ int init_storage() {
 	return rc;
 }
 
-int set_keyboard_key(uint8_t *key) {
-	int err = nvs_write(&fs, NVS_KEYBOARD_KEY_ID, key, sizeof(uint8_t));	
+int set_keyboard_key(uint8_t *key) {	
+	int err = nvs_write(&fs, NVS_KEYBOARD_KEY_ID, key, 1);	
 	if(err < 0) {
 		LOG_ERR("nvs keyboard key error");
 	} else {
@@ -120,8 +117,8 @@ int set_keyboard_key(uint8_t *key) {
 	return err;
 }
 
-int get_keyboard_key(uint8_t *key) {	
-	int err = nvs_read(&fs, NVS_KEYBOARD_KEY_ID, key, sizeof(uint8_t));
+int get_keyboard_key(uint8_t *key) {		
+	int err = nvs_read(&fs, NVS_KEYBOARD_KEY_ID, key, 1);
 	if (err < 0) {
 		LOG_ERR("error getting storageid");
 		
