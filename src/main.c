@@ -199,7 +199,7 @@ BT_GATT_SERVICE_DEFINE(keyboard_betweter_svc,
 				   
 );
 
-static volatile bool is_adv;
+
 
 static const struct bt_data ad[] = {
 	BT_DATA_BYTES(BT_DATA_GAP_APPEARANCE,
@@ -245,7 +245,7 @@ atomic_t ble_connected = ATOMIC_INIT(1);
 static void adv_timer_work_handler(struct k_work *work);
 static void advertising_stop(struct k_timer *timer);
 
-K_TIMER_DEFINE(adv_timer,advertising_stop, NULL);
+K_TIMER_DEFINE(adv_timer, advertising_stop, NULL);
 K_WORK_DEFINE(adv_timer_work, adv_timer_work_handler);
 
 
@@ -258,10 +258,14 @@ static void adv_timer_work_handler(struct k_work *work) {
 	k_timer_stop(&adv_timer);
 	bt_le_adv_stop();	
 	k_sleep(K_SECONDS(1));
-	//sys_poweroff();	
+//#ifndef CONFIG_LOG
+	sys_poweroff();	
+//#endif
 }
 
-static void advertising_start(void)
+
+
+static void advertising_start(struct k_work *work)
 {
 	int err;
 	const struct bt_le_adv_param *adv_param = BT_LE_ADV_PARAM(
@@ -294,11 +298,13 @@ static void advertising_start(void)
 		return;
 	}
 
-	is_adv = true;
+	
 	LOG_INF("Advertising successfully started");
 	k_timer_stop(&adv_timer);
 	k_timer_start(&adv_timer, K_SECONDS(60), K_NO_WAIT);
 }
+
+K_WORK_DELAYABLE_DEFINE(adv_start_work, advertising_start);
 
 static void pairing_process(struct k_work *work)
 {
@@ -350,14 +356,14 @@ static void connected(struct bt_conn *conn, uint8_t err)
 	}
 
 	k_timer_stop(&adv_timer);
-	is_adv = false;
+	
 }
 
 
 static void disconnected(struct bt_conn *conn, uint8_t reason)
 {
 	int err;
-	bool is_any_dev_connected = false;
+	
 	char addr[BT_ADDR_LE_STR_LEN];
 
 	bt_addr_le_to_str(bt_conn_get_dst(conn), addr, sizeof(addr));
@@ -373,18 +379,12 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 	for (size_t i = 0; i < CONFIG_BT_HIDS_MAX_CLIENT_COUNT; i++) {
 		if (conn_mode[i].conn == conn) {
 			conn_mode[i].conn = NULL;
-		} else {
-			if (conn_mode[i].conn) {
-				is_any_dev_connected = true;
-			}
 		}
 	}
-
 	
 	bt_le_adv_stop();
-	LOG_INF("Advertising stopped after disconnect");
-	is_adv = false;
-	
+	k_work_submit(&adv_timer_work);
+	LOG_INF("Advertising stopped after disconnect");		
 }
 
 static void security_changed(struct bt_conn *conn, bt_security_t level,
@@ -878,17 +878,15 @@ static void button_handler(struct k_work *work)
 	bool pressed = pinstate_current == BIT(button_usernode.pin);	
 
 	if (k_msgq_num_used_get(&mitm_queue) && pressed) {		
-		num_comp_reply(true);	
-		return;				
+		num_comp_reply(true);			
+	} else 	{
+		button_text_changed(pressed, keyboard_key_buff[0]);
 	}
-
-	//uint8_t button = HID_KEY_DOWN;
-	button_text_changed(pressed, keyboard_key_buff[0]);
 		
 	size_t i;	
 	for (i = 0; i < CONFIG_BT_HIDS_MAX_CLIENT_COUNT; i++) {
 		if (!conn_mode[i].conn) {
-			advertising_start();
+			k_work_schedule(&adv_start_work, K_MSEC(50));			
 		}
 	}
 
@@ -899,7 +897,7 @@ static struct gpio_callback button_callback;
 K_WORK_DELAYABLE_DEFINE(button_proces, button_handler);
 
 
-void button_isr(const struct device *dev, struct gpio_callback *cb, uint32_t pins) {      	
+void button_isr(const struct device *dev, struct gpio_callback *cb, uint32_t pins) {      		
   	k_work_schedule(&button_proces, K_NO_WAIT); 
 }
 
@@ -955,7 +953,7 @@ int main(void)
 	if (IS_ENABLED(CONFIG_SETTINGS)) {
 		settings_load();
 	}	
-	k_sleep(K_MSEC(100));
+	
 	get_keyboard_key(keyboard_key_buff);
 	LOG_INF("keyboard_key: %d", keyboard_key_buff[0]);
 	read_device_identifier(ble_identifier_value);
@@ -963,6 +961,8 @@ int main(void)
 
 	k_work_init(&pairing_work, pairing_process);
 	
+	k_timer_stop(&adv_timer);
+	k_timer_start(&adv_timer, K_SECONDS(60), K_NO_WAIT);
 	k_sleep(K_FOREVER);		
 	return 0;
 }
